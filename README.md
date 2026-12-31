@@ -10,7 +10,7 @@ A small Python + PyQt5 desktop tool that takes a list of phone numbers and tells
 
 > ### ⚠️ EDUCATIONAL USE ONLY
 >
-> **This project was written as a college assignment and is published for educational and learning purposes only.**
+> **This project was written for educational and learning purposes only.**
 >
 > It is **not** a marketing tool, **not** a mass-messaging tool and **not** a data-collection tool. It sends **no messages**, creates **no accounts**, stores **no data** and bypasses **no security control**. It only reads publicly available information that WhatsApp itself serves on its public click-to-chat page, at a deliberately slow pace (one request every 0.4 s).
 >
