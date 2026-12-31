@@ -17,11 +17,20 @@
 # NOTE: the old code called "https://api.whatsapp.com/v16/contacts" - that URL
 # never existed (it answers HTTP 404), which is why every number came back as
 # "Unverified (API unavailable)". It has been replaced with the two stages above.
+#
+# SAVING RESULTS
+#   Numbers that are real and dialable but have NO public WhatsApp profile
+#   (status 'no_public_profile') can be written to a plain .txt file, one number
+#   per line. They are saved when a run finishes and from the "Save to .txt"
+#   button. The file goes to the results/ folder next to this script, and the
+#   '#' header lines are ignored if the file is pasted back into the input box.
 
 
+import os
 import re
 import time
 import html as htmllib
+from datetime import datetime
 
 import requests
 import json
@@ -66,6 +75,17 @@ PHONE_PATTERN = r'\d{3,4}[-.\s]?\d{2,3}[-.\s]?\d{2,9}'
 # A usable number needs at least this many digits (E.164 allows 15 at most)
 MIN_DIGITS = 7
 MAX_DIGITS = 15
+
+# Where the saved .txt files go (created automatically on first save)
+SAVE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
+
+# Only results in this state are written to the .txt file:
+# a real, dialable number for which WhatsApp shows NO public profile.
+SAVEABLE_STATUS = "no_public_profile"
+
+# Write the .txt file automatically when a run finishes (set False to only save
+# from the button)
+AUTO_SAVE_AFTER_RUN = True
 
 LINE_TYPES = {
     PhoneNumberType.MOBILE: "mobile",
@@ -301,6 +321,77 @@ def validate_number(phone: str) -> Tuple[bool, Dict]:
     return False, result
 
 
+# --- Saving results ---
+
+
+def select_saveable(results: List[Dict]) -> List[Dict]:
+    """
+    Keep only the numbers worth saving: a real, dialable number for which
+    WhatsApp publishes NO public profile.
+
+    Numbers that already show a public profile ('on_whatsapp') are left out,
+    and so are invalid numbers and numbers whose lookup failed.
+    """
+    return [r for r in results
+            if r.get("status") == SAVEABLE_STATUS and r.get("phone")]
+
+
+def build_save_text(rows: List[Dict], when: str = "") -> str:
+    """Build the contents of the .txt file: a '#' header then one number a line."""
+    when = when or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    lines = [
+        "# WhatsApp Bulk Number Verifier - valid numbers with NO public WhatsApp profile",
+        "# Saved: %s" % when,
+        "# Kept: real, dialable numbers (Google libphonenumber) for which the public",
+        "#       WhatsApp click-to-chat page showed no profile name.",
+        "# Left out: numbers that DO show a public profile, invalid numbers, and",
+        "#           numbers that could not be checked at all.",
+        "# NOTE: 'no public profile' does not prove the number is on WhatsApp -",
+        "#       WhatsApp simply does not publish a name for private accounts.",
+        "# Count: %d" % len(rows),
+        "#",
+    ]
+    lines += [r.get("phone", "") for r in rows]
+    return "\n".join(lines) + "\n"
+
+
+def save_valid_numbers(results: List[Dict], path: str = "") -> Dict:
+    """
+    Write the saveable numbers to a .txt file, one number per line.
+
+    Returns {'ok': True, 'path': ..., 'count': ...}
+    or      {'ok': False, 'error': ..., 'path': ..., 'count': 0}
+    """
+    rows = select_saveable(results)
+    if not rows:
+        return {"ok": False, "count": 0, "path": "",
+                "error": "no valid numbers without a public profile to save"}
+
+    if not path:
+        try:
+            os.makedirs(SAVE_DIR, exist_ok=True)
+        except OSError as exc:
+            return {"ok": False, "count": 0, "path": "",
+                    "error": "could not create %s: %s" % (SAVE_DIR, exc)}
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        path = os.path.join(SAVE_DIR, "valid_no_public_profile_%s.txt" % stamp)
+        # never overwrite an earlier save made in the same second
+        counter = 2
+        while os.path.exists(path):
+            path = os.path.join(
+                SAVE_DIR, "valid_no_public_profile_%s-%d.txt" % (stamp, counter))
+            counter += 1
+
+    try:
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(build_save_text(rows))
+    except OSError as exc:
+        return {"ok": False, "count": 0, "path": path,
+                "error": "could not write %s: %s" % (path, exc)}
+
+    return {"ok": True, "count": len(rows), "path": path, "error": ""}
+
+
 # --- PyQt5 UI ---
 
 
@@ -319,6 +410,7 @@ class WhatsAppBulkVerifier:
         self.is_validating = False
         self.stop_requested = False
         self.window = None
+        self.last_save_path = ""
 
     @staticmethod
     def parse_results(data_list: List[Dict]) -> List[str]:
@@ -374,6 +466,15 @@ class WhatsAppBulkVerifier:
             return
         self.results_display.setPlainText(''.join(self.parse_results(self.results)))
 
+    def on_save_click(self):
+        """Save only the valid numbers with no public WhatsApp profile to a .txt."""
+        saved = save_valid_numbers(self.results)
+        if not saved["ok"]:
+            self.set_status("Nothing saved - %s." % saved["error"])
+            return
+        self.last_save_path = saved["path"]
+        self.set_status("Saved %d number(s) to %s" % (saved["count"], saved["path"]))
+
     def stop_validation(self):
         """Ask the running validation loop to stop after the current number."""
         if self.is_validating:
@@ -403,7 +504,7 @@ class WhatsAppBulkVerifier:
         window = QtWidgets.QDialog()
         self.window = window
         window.setWindowTitle(title)
-        window.setMinimumWidth(400)
+        window.setMinimumWidth(540)
         window.setMinimumHeight(300)
 
         input_layout = QtWidgets.QVBoxLayout()
@@ -429,6 +530,12 @@ class WhatsAppBulkVerifier:
         clear_btn.setFixedWidth(100)
         clear_btn.clicked.connect(self.clear_results)
 
+        save_btn = QtWidgets.QPushButton("Save to .txt")
+        save_btn.setFixedWidth(110)
+        save_btn.setToolTip(
+            "Save only the valid numbers that have no public WhatsApp profile")
+        save_btn.clicked.connect(self.on_save_click)
+
         stop_btn = QtWidgets.QPushButton("Stop")
         stop_btn.setFixedWidth(80)
         stop_btn.setStyleSheet("""
@@ -443,6 +550,7 @@ class WhatsAppBulkVerifier:
         button_layout.addStretch()
         button_layout.addWidget(validate_btn)
         button_layout.addWidget(clear_btn)
+        button_layout.addWidget(save_btn)
         button_layout.addWidget(stop_btn)
         button_layout.addStretch()
         input_layout.addLayout(button_layout)
@@ -472,7 +580,7 @@ class WhatsAppBulkVerifier:
         numbers = [
             line.strip()
             for line in self.input_widget.toPlainText().splitlines()
-            if line.strip()
+            if line.strip() and not line.strip().startswith("#")
         ]
 
         if not numbers:
@@ -518,10 +626,18 @@ class WhatsAppBulkVerifier:
         invalid = sum(1 for r in self.results if r.get('status') == 'invalid_number')
         errors = sum(1 for r in self.results if r.get('status') == 'api_error')
 
+        saved_note = ""
+        if AUTO_SAVE_AFTER_RUN:
+            saved = save_valid_numbers(self.results)
+            if saved["ok"]:
+                self.last_save_path = saved["path"]
+                saved_note = (" Saved %d number(s) to %s"
+                              % (saved["count"], saved["path"]))
+
         if stopped_early:
-            self.set_status(f"Stopped. Checked {checked} of {total} number(s).")
+            message = f"Stopped. Checked {checked} of {total} number(s)."
         elif api_down and not on_wa and not valid_only:
-            self.set_status(
+            message = (
                 f"Checked {checked} of {total} - could not reach the WhatsApp page, "
                 f"so nothing could be confirmed."
             )
@@ -530,7 +646,9 @@ class WhatsAppBulkVerifier:
                        f"{invalid} invalid")
             if errors:
                 summary += f", {errors} could not be checked"
-            self.set_status(summary + f" - {checked} checked.")
+            message = summary + f" - {checked} checked."
+
+        self.set_status(message + saved_note)
 
 
 # --- Main Execution ---

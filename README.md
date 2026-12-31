@@ -10,7 +10,7 @@ A small Python + PyQt5 desktop tool that takes a list of phone numbers and tells
 
 > ### ⚠️ EDUCATIONAL USE ONLY
 >
-> **This project was written for educational and learning purposes only.**
+> **This project was written as a college assignment and is published for educational and learning purposes only.**
 >
 > It is **not** a marketing tool, **not** a mass-messaging tool and **not** a data-collection tool. It sends **no messages**, creates **no accounts**, stores **no data** and bypasses **no security control**. It only reads publicly available information that WhatsApp itself serves on its public click-to-chat page, at a deliberately slow pace (one request every 0.4 s).
 >
@@ -30,6 +30,7 @@ A small Python + PyQt5 desktop tool that takes a list of phone numbers and tells
 - [Installation](#installation)
 - [Usage](#usage)
 - [Understanding the Output](#understanding-the-output)
+- [Saving the Results](#saving-the-results)
 - [Configuration](#configuration)
 - [Limitations](#limitations)
 - [Troubleshooting](#troubleshooting)
@@ -63,6 +64,7 @@ Two things guide the design:
 - **Live progress** — a status line shows `Checking 3 of 12: +971501234567` while the run is in progress.
 - **Stop button** — ends the run after the number currently being checked.
 - **Clear Results** — resets the window to a clean `Ready.` state.
+- **Save to `.txt`** — writes only the valid numbers that have *no* public WhatsApp profile to a plain text file, one number per line, so the shortlist can be reused.
 - **Honest error reporting** — HTML error pages are stripped down to one readable line; HTTP 429 (rate limit) is reported with a retry hint.
 - **Resilient** — if the `phonenumbers` package is missing the app still starts and falls back to a simple local digit check.
 - **Graceful degradation** — if WhatsApp does not answer, results are marked *unreachable*, never *invalid*.
@@ -208,6 +210,49 @@ The `Retry After` field is only meaningful for HTTP 429 responses and holds the 
 
 ---
 
+## Saving the Results
+
+The interesting output of this tool is the middle group: numbers that are **real and dialable but have no public WhatsApp profile**. Those numbers can be saved to a plain text file.
+
+There are two ways to save them:
+
+- **Automatically** — when a run finishes, the file is written and the path appears in the status line. Turn this off by setting `AUTO_SAVE_AFTER_RUN = False`.
+- **On demand** — press the **Save to .txt** button at any time.
+
+What is saved, and what is not:
+
+| Result status | Saved? |
+| --- | --- |
+| `• Valid number - no WhatsApp profile shown` | **Yes** |
+| `✓ On WhatsApp` (public profile) | No |
+| `✗ Invalid number` | No |
+| `⚠ Unverified - WhatsApp page unreachable` | No |
+
+Files are written to `results/valid_no_public_profile_<date>-<time>.txt` next to `main.py`. A second save in the same second gets a `-2`, `-3` … suffix, so earlier saves are never overwritten.
+
+The file looks like this — `#` lines are a comment header, everything after them is one E.164 number per line:
+
+```
+# WhatsApp Bulk Number Verifier - valid numbers with NO public WhatsApp profile
+# Saved: 2026-12-31 04:04:46
+# Kept: real, dialable numbers (Google libphonenumber) for which the public
+#       WhatsApp click-to-chat page showed no profile name.
+# Left out: numbers that DO show a public profile, invalid numbers, and
+#           numbers that could not be checked at all.
+# NOTE: 'no public profile' does not prove the number is on WhatsApp -
+#       WhatsApp simply does not publish a name for private accounts.
+# Count: 2
+#
++971501234567
++971509876543
+```
+
+Because `#` lines are ignored when the input box is read, a saved file can be pasted straight back into the app and re-checked later.
+
+> **Be honest about what this list means.** "No public profile" is *not* the same as "on WhatsApp". WhatsApp only publishes a name for accounts that choose to show one (typically Business accounts). A private personal account looks exactly the same as a number that is not registered at all, so the saved file may contain both.
+
+---
+
 ## Configuration
 
 All tunable values sit near the top of `main.py`:
@@ -218,6 +263,9 @@ All tunable values sit near the top of `main.py`:
 - `PAUSE_BETWEEN_REQUESTS` — delay between two numbers (default `0.4` seconds; please do not lower this)
 - `RETRY_AFTER_SECONDS` — wait time reported after an HTTP 429 (default `60`)
 - `MIN_DIGITS` / `MAX_DIGITS` — local sanity limits (default `7` / `15`, matching E.164)
+- `SAVE_DIR` — folder the `.txt` files are written to (default `results/` next to `main.py`, created on first save)
+- `SAVEABLE_STATUS` — the only result status that gets saved (default `"no_public_profile"`)
+- `AUTO_SAVE_AFTER_RUN` — save automatically when a run finishes (default `True`; set `False` to save only from the button)
 
 ---
 
@@ -264,14 +312,17 @@ Try upgrading pip first (`pip install --upgrade pip`), or install PyQt5 from you
 ├── main.py        # the whole application: validation logic + PyQt5 interface
 ├── requirements.txt   # requests, PyQt5, phonenumbers
 ├── README.md      # this file
+├── results/       # saved .txt files (created on first save)
+│   └── valid_no_public_profile_<date>-<time>.txt
 └── docs/
     └── screenshot.png  # screenshot of the application window
 ```
 
-Inside `main.py` the code is organised in three parts:
+Inside `main.py` the code is organised in four parts:
 
 - **Utilities** — `sanitize_phone`, `normalize_number`, `number_details`, `clean_error_text`
 - **WhatsApp lookup** — `parse_whatsapp_page`, `lookup_whatsapp`, `validate_number`
+- **Saving** — `select_saveable`, `build_save_text`, `save_valid_numbers`
 - **Interface** — the `WhatsAppBulkVerifier` class and the `main()` entry point
 
 ---
