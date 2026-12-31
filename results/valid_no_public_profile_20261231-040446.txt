@@ -1,0 +1,12 @@
+# WhatsApp Bulk Number Verifier - valid numbers with NO public WhatsApp profile
+# Saved: 2026-12-31 04:04:46
+# Kept: real, dialable numbers (Google libphonenumber) for which the public
+#       WhatsApp click-to-chat page showed no profile name.
+# Left out: numbers that DO show a public profile, invalid numbers, and
+#           numbers that could not be checked at all.
+# NOTE: 'no public profile' does not prove the number is on WhatsApp -
+#       WhatsApp simply does not publish a name for private accounts.
+# Count: 2
+#
++971501234567
++971509876543
