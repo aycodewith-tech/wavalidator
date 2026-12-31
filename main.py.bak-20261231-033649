@@ -1,0 +1,286 @@
+# whatsapp Bulk SMM Social Media for College of OAG
+# Project 182 - Assignment 295 - Semester 3 - 2026
+
+
+
+import requests
+import json
+from typing import List, Dict, Tuple
+from urllib.parse import urljoin
+
+try:
+    from PyQt5.QtCore import Qt
+except ImportError:
+    from PyQt5.QtGui import Qt
+
+# --- Configuration ---
+BASE_URL = "https://api.whatsapp.com/v16/contacts"
+
+# WhatsApp Web JSON API endpoint for contact info
+CONTACTS_ENDPOINT = f"{BASE_URL}?ids="
+
+# Number format handling
+PHONE_PATTERN = r'\d{3,4}[-.\s]?\d{2,3}[-.\s]?\d{2,9}'
+
+# --- Utility Functions ---
+
+def sanitize_phone(phone: str) -> str:
+    """Sanitize phone number, keeping digits and a leading +."""
+    cleaned = ''.join(character for character in phone if character.isdigit())
+    return '+' + cleaned if phone.strip().startswith('+') else cleaned
+
+
+def validate_number(phone: str) -> Tuple[bool, Dict]:
+    """
+    Validate a phone number using WhatsApp Web JSON API.
+
+    Returns:
+        tuple: (is_valid, contact_info_dict)
+            is_valid - True if the number exists in WhatsApp database
+            contact_info_dict - Raw response data from API
+    """
+    # Sanitize and format number for API
+    cleaned = sanitize_phone(phone).replace(' ', '')
+    
+    # Build query URL
+    query_url = f"{CONTACTS_ENDPOINT}{cleaned}"
+    
+    try:
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+                          "(KHTML, like Gecko) Chrome/91.0.4472.106 Safari/537.36",
+            "Accept": "*/*",
+            "X-Requested-With": "XMLHttpRequest",
+        }
+
+        response = requests.get(query_url, headers=headers, timeout=15)
+        
+        if response.status_code == 200:
+            contact_data = response.json()
+            
+            # Check for 'contacts' key - empty list means number not found
+            contacts_list = contact_data.get('contacts', [])
+            
+            is_valid = len(contacts_list) > 0
+            
+            if is_valid:
+                # Extract phone from first contact (should be same number)
+                contact = contacts_list[0]
+                raw_phone = contact.get('wa_id') or ''
+                
+                return True, {
+                    'phone': cleaned,
+                    'is_online': True,  # WhatsApp API doesn't give real-time status
+                    'profile_picture_url': None,
+                    'contact_name': contact.get('name', ''),
+                    'raw_data': contact_data
+                }
+            else:
+                return False, {
+                    'phone': cleaned,
+                    'is_online': False,
+                    'profile_picture_url': None,
+                    'contact_name': '',
+                    'raw_data': contact_data
+                }
+        elif response.status_code == 429:
+            # Rate limited - need to wait
+            return False, {
+                'phone': cleaned,
+                'is_online': False,
+                'profile_picture_url': None,
+                'contact_name': '',
+                'raw_data': {'error': 'Rate limit exceeded'},
+                'retry_after': 60
+            }
+        else:
+            return False, {
+                'phone': cleaned,
+                'is_online': False,
+                'profile_picture_url': None,
+                'contact_name': '',
+                'raw_data': {'error': response.text},
+                'status_code': response.status_code
+            }
+
+    except requests.exceptions.Timeout:
+        return False, {
+            'phone': cleaned,
+            'is_online': False,
+            'profile_picture_url': None,
+            'contact_name': '',
+            'raw_data': {'error': 'Timeout'},
+            'status_code': 0
+        }
+    except requests.exceptions.ConnectionError:
+        return False, {
+            'phone': cleaned,
+            'is_online': False,
+            'profile_picture_url': None,
+            'contact_name': '',
+            'raw_data': {'error': 'Connection error'},
+            'status_code': 0
+        }
+    except requests.exceptions.HTTPError as e:
+        return False, {
+            'phone': cleaned,
+            'is_online': False,
+            'profile_picture_url': None,
+            'contact_name': '',
+            'raw_data': {'error': str(e)},
+            'status_code': e.response.status_code if hasattr(e, 'response') else 0
+        }
+
+
+# --- PyQt5 UI ---
+
+class WhatsAppBulkVerifier:
+    """Main class for the WhatsApp bulk number verifier."""
+
+    def __init__(self):
+        self.results = []
+        self.is_validating = False
+
+    @staticmethod
+    def parse_results(data_list: List[Dict]) -> List[str]:
+        """Convert result dictionaries to strings for display."""
+        parsed = []
+        for item in data_list:
+            status = "✓ Active" if item.get('is_valid') else "✗ Invalid"
+            name = item.get('contact_name') or 'N/A'
+            raw_data = item.get('raw_data', {})
+            parsed.append(
+                f"[{status}] {item['phone']} | Name: {name} | "
+                f"Online: {item.get('is_online', False)} | "
+                f"Error: {raw_data.get('error', 'None')} | "
+                f"Retry After: {item.get('retry_after', 0)}s\n"
+            )
+        return parsed
+
+    def clear_results(self):
+        """Clear all results."""
+        self.results = []
+        if hasattr(self, 'results_display'):
+            self.results_display.clear()
+
+    def add_result(self, result_dict: Dict):
+        """Add a validation result to the list."""
+        self.results.append(result_dict)
+
+    def show_all_results(self):
+        """Display all results in the text area."""
+        if not hasattr(self, 'results_display'):
+            print(''.join(self.parse_results(self.results)))
+            return
+        self.results_display.setPlainText(''.join(self.parse_results(self.results)))
+
+    @staticmethod
+    def on_show():
+        """Called when the window is shown."""
+        pass
+
+    @staticmethod
+    def on_hide():
+        """Called when the window is hidden."""
+        pass
+
+    def show_main_window(self, title: str = "WhatsApp Bulk Number Verifier"):
+        """Open the main PyQt5 window with controls."""
+        try:
+            from PyQt5 import QtWidgets
+            from PyQt5.QtWidgets import QApplication
+        except ImportError:
+            print("PyQt5 is not available - using basic text console")
+            return
+
+        app = QApplication.instance() or QApplication([])
+        window = QtWidgets.QDialog()
+        window.setWindowTitle(title)
+        window.setMinimumWidth(400)
+        window.setMinimumHeight(300)
+
+        input_layout = QtWidgets.QVBoxLayout()
+        label1 = QtWidgets.QLabel("Enter Phone Numbers (one per line):")
+        label2 = QtWidgets.QLabel("Format: Country code, area code, or international format")
+
+        self.input_widget = QtWidgets.QTextEdit()
+        self.input_widget.setMaximumHeight(100)
+        self.input_widget.setPlaceholderText(
+            "Enter phone numbers here...\nSupports: +971501234567, 50-123-4567, etc."
+        )
+
+        input_layout.addWidget(label1)
+        input_layout.addWidget(label2)
+        input_layout.addWidget(self.input_widget)
+
+        button_layout = QtWidgets.QHBoxLayout()
+        validate_btn = QtWidgets.QPushButton("Validate Numbers")
+        validate_btn.setFixedWidth(120)
+        validate_btn.clicked.connect(self.on_validate_click)
+
+        clear_btn = QtWidgets.QPushButton("Clear Results")
+        clear_btn.setFixedWidth(100)
+        clear_btn.clicked.connect(self.clear_results)
+
+        stop_btn = QtWidgets.QPushButton("Stop")
+        stop_btn.setFixedWidth(80)
+        stop_btn.setStyleSheet("""
+            QPushButton {
+                color: white;
+                background-color: #c0392b;
+                font-weight: bold;
+            }
+        """)
+
+        button_layout.addStretch()
+        button_layout.addWidget(validate_btn)
+        button_layout.addWidget(clear_btn)
+        button_layout.addWidget(stop_btn)
+        button_layout.addStretch()
+        input_layout.addLayout(button_layout)
+
+        results_label = QtWidgets.QLabel("Validation Results:")
+        self.results_display = QtWidgets.QTextEdit()
+        self.results_display.setMaximumHeight(200)
+        self.results_display.setReadOnly(True)
+
+        input_layout.addWidget(results_label)
+        input_layout.addWidget(self.results_display)
+
+        window.setLayout(input_layout)
+        window.show()
+        app.exec_()
+
+    def on_validate_click(self):
+        """Validate each phone number entered in the text area."""
+        if self.is_validating:
+            return
+
+        numbers = [
+            line.strip()
+            for line in self.input_widget.toPlainText().splitlines()
+            if line.strip()
+        ]
+        self.is_validating = True
+        self.results = []
+
+        try:
+            for phone in numbers:
+                is_valid, result = validate_number(phone)
+                result['is_valid'] = is_valid
+                self.add_result(result)
+            self.show_all_results()
+        finally:
+            self.is_validating = False
+
+
+# --- Main Execution ---
+
+def main():
+    """Main entry point."""
+    verifier = WhatsAppBulkVerifier()
+    verifier.show_main_window("WhatsApp Bulk Number Verifier")
+
+
+if __name__ == "__main__":
+    main()
